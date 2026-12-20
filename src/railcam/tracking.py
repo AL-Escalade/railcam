@@ -293,6 +293,9 @@ def repair_track_gaps(
     if not known:
         return 0
     missing = [f for f in frame_nums if f not in known]
+    # Detected in frame order: the repair order below jumps between gaps, and
+    # each backward seek re-decodes a whole GOP, which costs more than inference.
+    candidates = {frame_num: detect(frame_num) for frame_num in missing}
 
     repaired = 0
     for frame_num in sorted(missing, key=lambda f: min(abs(f - k) for k in known)):
@@ -302,7 +305,7 @@ def repair_track_gaps(
 
         best: PersonDetection | None = None
         best_distance = allowed
-        for candidate in detect(frame_num):
+        for candidate in candidates[frame_num]:
             if _is_other_tracks_person(candidate, frame_num, avoid):
                 continue
             # A climber stays in her lane: a large horizontal offset is the
