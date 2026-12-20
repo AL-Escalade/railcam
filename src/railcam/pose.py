@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import platform
 from dataclasses import dataclass, field
 from enum import Enum
 from importlib import resources
@@ -9,6 +10,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+import torch
 from ultralytics import settings
 from ultralytics.models import YOLO
 
@@ -147,6 +149,17 @@ class DetectionResult:
     landmarks: list[tuple[float, float, float]] = field(default_factory=list)
 
 
+def inference_device() -> str | None:
+    """Apple silicon's GPU when available, else Ultralytics' own pick (CUDA, then CPU).
+
+    Ultralytics never selects MPS by itself. Intel Macs stay on the CPU: MPS was
+    only measured on Apple silicon, where it gives the same detections.
+    """
+    if platform.machine() == "arm64" and torch.backends.mps.is_available():
+        return "mps"
+    return None
+
+
 def _model_path(model_name: str) -> str:
     """Weights shipped with the package (installers bundle them), else Ultralytics' cache."""
     bundled = resources.files("railcam").joinpath("models", model_name)
@@ -173,6 +186,7 @@ class PoseDetector:
         model_path = _model_path(model_name)
         print(f"Loading YOLOv8-pose model ({model_name})...")
         self._model = YOLO(model_path)
+        self._device = inference_device()
         print("Model loaded.")
 
     def inference_size(self, frame: np.ndarray) -> int:
@@ -341,7 +355,9 @@ class PoseDetector:
         Returns:
             One keypoints object per detected person; empty if none.
         """
-        results = self._model(frame, imgsz=imgsz or self.inference_size(frame), verbose=False)
+        results = self._model(
+            frame, imgsz=imgsz or self.inference_size(frame), device=self._device, verbose=False
+        )
 
         result_list: list[Any] = list(results)
         if not result_list:
