@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import queue
+import threading
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 import cv2
 import numpy as np
 
 SUPPORTED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
+
+T = TypeVar("T")
+
+# Two frames ahead hides the decode time; more only holds memory (~25 MB a 4K frame).
+PREFETCH_DEPTH = 2
 
 
 @dataclass
@@ -139,3 +147,65 @@ def extract_frames(
             yield frame_num, frame
     finally:
         cap.release()
+
+
+class _Done:
+    pass
+
+
+@dataclass
+class _Failure:
+    error: BaseException
+
+
+def prefetch(items: Iterable[T], depth: int = PREFETCH_DEPTH) -> Iterator[T]:
+    """Yield the items of `items`, produced ahead by a background thread.
+
+    OpenCV releases the GIL while decoding, so the next frame decodes while the
+    caller works on the current one. An error raised by `items` is re-raised
+    here, and closing this iterator early stops and closes `items`.
+
+    Args:
+        items: The source, iterated entirely on the background thread.
+        depth: How many items may wait ready ahead of the caller.
+    """
+    buffer: queue.Queue[T | _Done | _Failure] = queue.Queue(maxsize=depth)
+    stop = threading.Event()
+
+    def put(item: T | _Done | _Failure) -> bool:
+        while not stop.is_set():
+            try:
+                buffer.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def produce() -> None:
+        iterator = iter(items)
+        try:
+            for item in iterator:
+                if not put(item):
+                    return
+            put(_Done())
+        except BaseException as error:
+            put(_Failure(error))
+        finally:
+            # A generator must be closed on the thread that runs it
+            close = getattr(iterator, "close", None)
+            if close is not None:
+                close()
+
+    thread = threading.Thread(target=produce, daemon=True)
+    thread.start()
+    try:
+        while True:
+            item = buffer.get()
+            if isinstance(item, _Done):
+                return
+            if isinstance(item, _Failure):
+                raise item.error
+            yield item
+    finally:
+        stop.set()
+        thread.join()
