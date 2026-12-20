@@ -220,7 +220,7 @@ class TestInferenceResolution:
         detector = pose.PoseDetector()
         calls: list[int] = []
 
-        def fake_model(frame, imgsz, verbose):
+        def fake_model(frame, imgsz, device, verbose):
             calls.append(imgsz)
             return []
 
@@ -228,3 +228,15 @@ class TestInferenceResolution:
         detector.detect_all_persons(_frame(2160, 3840), 0)
 
         assert calls == [1920]
+
+
+class TestInferenceDevice:
+    @pytest.mark.parametrize(
+        ("machine", "mps", "expected"),
+        [("arm64", True, "mps"), ("arm64", False, None), ("x86_64", True, None)],
+    )
+    def test_gpu_only_on_apple_silicon(self, monkeypatch, machine, mps, expected) -> None:
+        monkeypatch.setattr(pose.platform, "machine", lambda: machine)
+        monkeypatch.setattr(pose.torch.backends.mps, "is_available", lambda: mps)
+
+        assert pose.inference_device() == expected
