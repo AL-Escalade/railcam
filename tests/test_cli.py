@@ -729,7 +729,6 @@ class TestFramingLimit:
         assert reach_px < plan.output_height / 2
 
 
-
 class TestMagnifiedCrop:
     """Zooming in reads the window straight from the source frame."""
 
