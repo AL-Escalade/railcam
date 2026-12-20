@@ -86,6 +86,7 @@ from railcam.video import (
     VideoNotFoundError,
     extract_frames,
     get_video_metadata,
+    prefetch,
     validate_frame_range,
 )
 
@@ -528,7 +529,7 @@ def _detect_poses_with_tracking(
     # Frames are consumed one at a time and dropped: detection is the only
     # thing that needs them here, and cropping re-reads the range later.
     for i, (frame_num, frame) in enumerate(
-        extract_frames(video_input.path, video_input.start_frame, video_input.end_frame)
+        prefetch(extract_frames(video_input.path, video_input.start_frame, video_input.end_frame))
     ):
         frame_results.append(detector.detect_all_persons(frame, frame_num))
         print_progress(i + 1, frame_count, "  Detecting")

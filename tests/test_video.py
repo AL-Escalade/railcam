@@ -13,9 +13,11 @@ import pytest
 from railcam.frame_source import FrameSource
 from railcam.video import (
     InvalidFrameRangeError,
+    VideoError,
     extract_frames,
     get_video_metadata,
     open_capture,
+    prefetch,
     validate_frame_range,
 )
 
@@ -121,3 +123,31 @@ class TestOrientation:
             assert source.get_frame(0).shape[:2] == (FLAT_WIDTH, FLAT_HEIGHT)
         finally:
             source.close()
+
+
+class TestPrefetch:
+    def test_yields_every_item_in_order(self) -> None:
+        assert list(prefetch(iter(range(50)))) == list(range(50))
+
+    def test_reraises_the_source_error(self) -> None:
+        def failing():
+            yield 1
+            raise VideoError("decode failed")
+
+        with pytest.raises(VideoError, match="decode failed"):
+            list(prefetch(failing()))
+
+    def test_closing_early_closes_the_source(self) -> None:
+        closed = []
+
+        def source():
+            try:
+                yield from range(100)
+            finally:
+                closed.append(True)
+
+        frames = prefetch(source())
+        assert next(frames) == 0
+        frames.close()
+
+        assert closed == [True]
