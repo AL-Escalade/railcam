@@ -794,9 +794,9 @@ def _padded_window(frame: np.ndarray, plan: CropPlan, x: int, y: int) -> np.ndar
 def _magnified_window(frame: np.ndarray, plan: CropPlan, x: int, y: int) -> np.ndarray:
     """The output-sized window at (x, y) of the frame scaled up to the plan's size.
 
-    Same pixels as resizing the whole frame and slicing it, without building a
-    scaled frame that reaches ~90 Mpx on a zoomed 4K source. Outside the scaled
-    frame the window is black, as with the padded crop.
+    The pixels of resizing the whole frame and slicing it, to a few grey levels on
+    sharp edges, without building a scaled frame that reaches ~90 Mpx on a zoomed
+    4K source. Outside the scaled frame the window is black, as with the padded crop.
     """
     height, width = frame.shape[:2]
     step_x = width / plan.scaled_width

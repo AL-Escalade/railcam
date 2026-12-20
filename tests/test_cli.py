@@ -748,6 +748,7 @@ class TestMagnifiedCrop:
             ((120, 80), 3.3, (0.02, 0.98)),
             ((10, 8), 3.0, (0.5, 0.5)),
             ((10, 8), 3.0, (0.1, 0.9)),
+            ((15, 40), 2.0, (0.5, 0.5)),
         ],
     )
     def test_matches_scaling_the_whole_frame(self, source, scale, pos) -> None:
@@ -767,4 +768,5 @@ class TestMagnifiedCrop:
             x = max(0, min(x, plan.scaled_width - 40))
             y = max(0, min(y, plan.scaled_height - 60))
         difference = np.abs(cropped.astype(int) - self._reference(plan, frame, x, y))
-        assert difference.max() <= 1
+        # warpAffine samples at 1/32 px, a few levels off cv2.resize on sharp edges
+        assert difference.max() <= 4
