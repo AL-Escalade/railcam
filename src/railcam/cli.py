@@ -889,7 +889,7 @@ def crop_frames(
     """
     total = len(plan.positions)
     for index, (frame_num, frame) in enumerate(
-        extract_frames(video_input.path, video_input.start_frame, video_input.end_frame)
+        prefetch(extract_frames(video_input.path, video_input.start_frame, video_input.end_frame))
     ):
         if index >= total:
             break
