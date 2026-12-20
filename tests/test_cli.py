@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -726,3 +727,46 @@ class TestFramingLimit:
 
         reach_px = analysis.reach_down * analysis.video_height * plan.scale_factor
         assert reach_px < plan.output_height / 2
+
+
+class TestMagnifiedCrop:
+    """Zooming in reads the window straight from the source frame."""
+
+    @staticmethod
+    def _reference(plan: cli.CropPlan, frame: np.ndarray, x: int, y: int) -> np.ndarray:
+        scaled = cv2.resize(frame, (plan.scaled_width, plan.scaled_height))
+        padded = np.zeros((plan.output_height, plan.output_width, 3), dtype=np.uint8)
+        top, left = max(0, -y), max(0, -x)
+        part = scaled[max(0, y) : y + plan.output_height, max(0, x) : x + plan.output_width]
+        padded[top : top + part.shape[0], left : left + part.shape[1]] = part
+        return padded
+
+    @pytest.mark.parametrize(
+        ("source", "scale", "pos"),
+        [
+            ((120, 80), 3.3, (0.5, 0.5)),
+            ((120, 80), 3.3, (0.02, 0.98)),
+            ((10, 8), 3.0, (0.5, 0.5)),
+            ((10, 8), 3.0, (0.1, 0.9)),
+            ((15, 40), 2.0, (0.5, 0.5)),
+        ],
+    )
+    def test_matches_scaling_the_whole_frame(self, source, scale, pos) -> None:
+        height, width = source
+        frame = np.random.default_rng(0).integers(0, 256, (height, width, 3), dtype=np.uint8)
+        plan = _plan(1, 30.0)
+        plan.scale_factor = scale
+        plan.scaled_width, plan.scaled_height = int(width * scale), int(height * scale)
+        plan.needs_padding = plan.scaled_width < 40 or plan.scaled_height < 60
+        plan.positions = [ProcessedPosition(frame_num=0, x=pos[0], y=pos[1], interpolated=False)]
+
+        cropped = cli._crop_one_frame(plan, frame, plan.positions[0], None)
+
+        x = int(pos[0] * plan.scaled_width) - 20
+        y = int(pos[1] * plan.scaled_height) - 30
+        if not plan.needs_padding:
+            x = max(0, min(x, plan.scaled_width - 40))
+            y = max(0, min(y, plan.scaled_height - 60))
+        difference = np.abs(cropped.astype(int) - self._reference(plan, frame, x, y))
+        # warpAffine samples at 1/32 px, a few levels off cv2.resize on sharp edges
+        assert difference.max() <= 4

@@ -770,6 +770,57 @@ def print_crop_plan(plan: CropPlan, analysis: VideoAnalysisResult, target_ratio:
     print(f"  Torso in output: {torso_px / plan.output_height:.1%} ({torso_px:.1f}px)")
 
 
+# Below this relative difference the frame is used at its own size
+SCALE_TOLERANCE = 0.01
+
+
+def _padded_window(frame: np.ndarray, plan: CropPlan, x: int, y: int) -> np.ndarray:
+    """The output-sized window at (x, y) of an already scaled frame, black outside it."""
+    if not plan.needs_padding:
+        return frame[y : y + plan.output_height, x : x + plan.output_width]
+
+    window = np.zeros((plan.output_height, plan.output_width, *frame.shape[2:]), dtype=frame.dtype)
+    src_x1 = max(0, x)
+    src_y1 = max(0, y)
+    src_x2 = min(plan.scaled_width, x + plan.output_width)
+    src_y2 = min(plan.scaled_height, y + plan.output_height)
+    dst_x1 = src_x1 - x
+    dst_y1 = src_y1 - y
+    window[dst_y1 : dst_y1 + src_y2 - src_y1, dst_x1 : dst_x1 + src_x2 - src_x1] = frame[
+        src_y1:src_y2, src_x1:src_x2
+    ]
+    return window
+
+
+def _magnified_window(frame: np.ndarray, plan: CropPlan, x: int, y: int) -> np.ndarray:
+    """The output-sized window at (x, y) of the frame scaled up to the plan's size.
+
+    The pixels of resizing the whole frame and slicing it, to a few grey levels on
+    sharp edges, without building a scaled frame that reaches ~90 Mpx on a zoomed
+    4K source. Outside the scaled frame the window is black, as with the padded crop.
+    """
+    height, width = frame.shape[:2]
+    step_x = width / plan.scaled_width
+    step_y = height / plan.scaled_height
+    # cv2.resize's sampling grid: output pixel u reads source (u + x + 0.5) * step - 0.5
+    matrix = np.array(
+        [[step_x, 0.0, (x + 0.5) * step_x - 0.5], [0.0, step_y, (y + 0.5) * step_y - 0.5]]
+    )
+    window = cv2.warpAffine(
+        frame,
+        matrix,
+        (plan.output_width, plan.output_height),
+        flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    if plan.needs_padding:
+        window[: max(0, -y)] = 0
+        window[max(0, plan.scaled_height - y) :] = 0
+        window[:, : max(0, -x)] = 0
+        window[:, max(0, plan.scaled_width - x) :] = 0
+    return window
+
+
 def _crop_one_frame(
     plan: CropPlan,
     frame: np.ndarray,
@@ -777,48 +828,27 @@ def _crop_one_frame(
     detections_by_frame: dict[int, DetectionResult] | None,
 ) -> np.ndarray:
     """Scale, crop and optionally annotate a single frame."""
-    if abs(plan.scale_factor - 1.0) > 0.01:
-        scaled_frame = cv2.resize(
-            frame,
-            (plan.scaled_width, plan.scaled_height),
-            interpolation=resize_interpolation(plan.scale_factor),
-        )
-    else:
-        scaled_frame = frame
-
     pelvis_x = int(pos.x * plan.scaled_width)
     pelvis_y = int(pos.y * plan.scaled_height)
     ideal_x = pelvis_x - plan.output_width // 2
     ideal_y = pelvis_y - plan.output_height // 2
 
-    x, y = ideal_x, ideal_y
     if plan.needs_padding:
-        if len(scaled_frame.shape) == 3:
-            output_frame = np.zeros(
-                (plan.output_height, plan.output_width, scaled_frame.shape[2]),
-                dtype=scaled_frame.dtype,
-            )
-        else:
-            output_frame = np.zeros(
-                (plan.output_height, plan.output_width), dtype=scaled_frame.dtype
-            )
-
-        src_x1 = max(0, ideal_x)
-        src_y1 = max(0, ideal_y)
-        src_x2 = min(plan.scaled_width, ideal_x + plan.output_width)
-        src_y2 = min(plan.scaled_height, ideal_y + plan.output_height)
-
-        dst_x1 = src_x1 - ideal_x
-        dst_y1 = src_y1 - ideal_y
-        dst_x2 = dst_x1 + (src_x2 - src_x1)
-        dst_y2 = dst_y1 + (src_y2 - src_y1)
-
-        output_frame[dst_y1:dst_y2, dst_x1:dst_x2] = scaled_frame[src_y1:src_y2, src_x1:src_x2]
-        cropped = output_frame
+        x, y = ideal_x, ideal_y
     else:
         x = max(0, min(ideal_x, plan.scaled_width - plan.output_width))
         y = max(0, min(ideal_y, plan.scaled_height - plan.output_height))
-        cropped = scaled_frame[y : y + plan.output_height, x : x + plan.output_width]
+
+    if plan.scale_factor > 1 + SCALE_TOLERANCE:
+        cropped = _magnified_window(frame, plan, x, y)
+    else:
+        if plan.scale_factor < 1 - SCALE_TOLERANCE:
+            frame = cv2.resize(
+                frame,
+                (plan.scaled_width, plan.scaled_height),
+                interpolation=resize_interpolation(plan.scale_factor),
+            )
+        cropped = _padded_window(frame, plan, x, y)
 
     if plan.debug and detections_by_frame is not None:
         crop_region = CropRegion(x=x, y=y, width=plan.output_width, height=plan.output_height)
@@ -859,7 +889,7 @@ def crop_frames(
     """
     total = len(plan.positions)
     for index, (frame_num, frame) in enumerate(
-        extract_frames(video_input.path, video_input.start_frame, video_input.end_frame)
+        prefetch(extract_frames(video_input.path, video_input.start_frame, video_input.end_frame))
     ):
         if index >= total:
             break
