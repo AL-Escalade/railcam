@@ -44,7 +44,7 @@ jobs:
       matrix:
         include:
           - name: macOS arm64
-            os: macos-14
+            os: macos-15
             command: briefcase package macOS app --adhoc-sign
             executable: build/railcam/macos/app/Railcam.app/Contents/MacOS/Railcam
           - name: macOS x86_64
